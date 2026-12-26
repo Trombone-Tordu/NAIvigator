@@ -43,6 +43,11 @@ ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 UTILISATEUR@SERVEUR
   et analyse le son, musique comprise : niveau, rythme estimé, spectrogramme)
 - notes : <http://127.0.0.1:3030> (lecture seule)
 
+« Prendre la main » : cliquer, défiler, taper et coller dans le direct (image en
+retard de quelques secondes). L'agent est refusé pendant ce temps et la frappe n'est pas
+journalisée. Ensuite, il agit avec les sessions que vous avez ouvertes : déconnectez-vous
+si vous ne le voulez pas.
+
 ## Brancher un agent
 
 `install.sh` génère `mcp.json`. Sur le serveur :
