@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test de bout en bout (ia-nav démarré) : MCP -> navigateur -> vidéo -> note.
+"""Test de bout en bout (naivigator démarré) : MCP -> navigateur -> vidéo -> note.
 
 La parole vient de l'exemple jfk.wav de whisper.cpp : JFK_WAV=/chemin/jfk.wav
 """
@@ -16,7 +16,7 @@ subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                 str(test / "test.webm")], check=True)
 web = subprocess.Popen([sys.executable, "-m", "http.server", "8899", "--bind", "127.0.0.1",
                         "-d", str(test)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-cfg = json.loads((APP / "mcp.json").read_text())["mcpServers"]["ia-nav"]
+cfg = json.loads((APP / "mcp.json").read_text())["mcpServers"]["naivigator"]
 mcp = subprocess.Popen([cfg["command"], *cfg["args"]], stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, text=True)
 n = 0
@@ -49,7 +49,7 @@ try:
     tool("browser_navigate", url="http://127.0.0.1:8899/test.webm")
     tool("browser_evaluate", function="() => { const v = document.querySelector('video');"
                                       " v.currentTime = 0; return v.play() }")
-    out = subprocess.run([sys.executable, str(APP / "ia-nav"), "video", "test-jfk", "-t", "20"],
+    out = subprocess.run([sys.executable, str(APP / "naivigator"), "video", "test-jfk", "-t", "20"],
                          capture_output=True, text=True, check=True).stdout
     print(out)
     assert "country" in out.lower(), "parole non transcrite"

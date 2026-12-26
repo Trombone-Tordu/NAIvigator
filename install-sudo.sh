@@ -5,13 +5,13 @@
 set -eu
 apt-get install -y --no-install-recommends --no-upgrade pulseaudio pulseaudio-utils
 
-cat > /etc/apparmor.d/ia-nav-chromium <<'EOF'
+cat > /etc/apparmor.d/naivigator-chromium <<'EOF'
 abi <abi/4.0>,
 include <tunables/global>
 
-profile ia-nav-chromium /home/*/.cache/ms-playwright/chromium-*/chrome-linux64/chrome flags=(unconfined) {
+profile naivigator-chromium /home/*/.cache/ms-playwright/chromium-*/chrome-linux64/chrome flags=(unconfined) {
   userns,
 }
 EOF
-apparmor_parser -r /etc/apparmor.d/ia-nav-chromium
+apparmor_parser -r /etc/apparmor.d/naivigator-chromium
 echo "OK : son et bac à sable prêts."

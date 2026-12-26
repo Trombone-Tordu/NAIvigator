@@ -1,4 +1,4 @@
-# ia-nav
+# NAIvigator
 
 Un navigateur personnel pour agent IA sur un serveur Linux sans écran. L'agent le
 pilote entièrement, vous le regardez et l'écoutez en direct, et les vidéos qu'il
@@ -22,11 +22,11 @@ Testé sur Ubuntu 26.04.
 ```sh
 sudo sh install-sudo.sh   # PulseAudio + profil AppArmor du bac à sable
 sh install.sh             # sans sudo
-ia-nav start              # ia-nav stop / status
+naivigator start              # naivigator stop / status
 ```
 
-Chemins de whisper.cpp : variables `IA_NAV_WHISPER` et `IA_NAV_MODEL`
-(dans le service : `systemctl --user edit ia-nav`).
+Chemins de whisper.cpp : variables `NAIVIGATOR_WHISPER` et `NAIVIGATOR_MODEL`
+(dans le service : `systemctl --user edit naivigator`).
 
 ## Regarder et écouter
 
@@ -44,7 +44,7 @@ ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 UTILISATEUR@SERVEUR
 `install.sh` génère `mcp.json`. Sur le serveur :
 
 ```sh
-claude --mcp-config ~/ia-nav/mcp.json
+claude --mcp-config ~/naivigator/mcp.json
 ```
 
 Depuis un autre poste, la commande MCP est `ssh UTILISATEUR@SERVEUR <command> <args>`
