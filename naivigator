@@ -7,7 +7,7 @@
   naivigator mcp NODE                  (utilisé par mcp.json : journalise puis relaie)
 """
 import argparse, glob, http.server, json, os, re, shutil, signal, socket, subprocess, sys
-import threading, time
+import threading, time, urllib.request
 from pathlib import Path
 
 HOME = Path.home()
@@ -22,17 +22,19 @@ LOG = RUN / "commandes.log"
 ENV = {**os.environ, "DISPLAY": DISPLAY, "PULSE_SERVER": PULSE}
 WHISPER = os.environ.get("NAIVIGATOR_WHISPER", str(HOME / ".local/share/whisper/cpu/whisper-cli"))
 MODEL = os.environ.get("NAIVIGATOR_MODEL", str(HOME / ".local/share/whisper/models/ggml-small.bin"))
-GRAB = ["-f", "x11grab", "-framerate", "15", "-video_size", f"{W}x{H}", "-i", DISPLAY,
+GRAB = ["-f", "x11grab", "-draw_mouse", "0", "-framerate", "15", "-video_size", f"{W}x{H}", "-i", DISPLAY,
         "-f", "pulse", "-i", "ia.monitor"]
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>naivigator en direct</title>
 <body style="margin:0;background:#111;color:#ddd;font:14px sans-serif;text-align:center">
 <p><button onclick="v.muted=!v.muted">Son on/off</button> direct du navigateur de l'IA</p>
-<video id=v src=/live.mp4 autoplay muted playsinline style="max-width:100%;max-height:calc(100vh - 110px)"></video>
-<style>body:has(details[open]) video{max-height:calc(70vh - 90px)!important}</style>
+<div id=url style="font-family:monospace;padding:0 8px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></div>
+<video id=v src=/live.mp4 autoplay muted playsinline style="max-width:100%;max-height:calc(100vh - 135px)"></video>
+<style>body:has(details[open]) video{max-height:calc(70vh - 115px)!important}</style>
 <details open style="position:fixed;bottom:0;left:0;right:0;background:#000;border-top:1px solid #444;text-align:left">
 <summary style="padding:6px;cursor:pointer">Commandes de l'IA</summary>
 <pre id=log style="margin:0;padding:0 8px;height:30vh;overflow:auto;white-space:pre-wrap"></pre></details>
+<script>setInterval(async()=>{url.textContent=await(await fetch("/url")).text()},1000)</script>
 <script>setInterval(async()=>{const t=await(await fetch("/log")).text();if(log.textContent!==t){
 log.textContent=t;log.scrollTop=log.scrollHeight}},1000)</script>
 <script>setInterval(()=>{const b=v.buffered;if(b.length&&b.end(b.length-1)-v.currentTime>2)
@@ -44,7 +46,8 @@ class Live(http.server.BaseHTTPRequestHandler):
         # Host vérifié : bloque le « DNS rebinding » depuis une page visitée
         if self.headers.get("Host") not in (f"127.0.0.1:{LIVE}", f"localhost:{LIVE}"):
             return self.send_error(403)
-        types = {"/": "text/html", "/live.mp4": "video/mp4", "/log": "text/plain; charset=utf-8"}
+        types = {"/": "text/html", "/live.mp4": "video/mp4", "/log": "text/plain; charset=utf-8",
+                 "/url": "text/plain; charset=utf-8"}
         if self.path not in types:
             return self.send_error(404)
         self.send_response(200)
@@ -53,6 +56,8 @@ class Live(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if self.path == "/":
             return self.wfile.write(PAGE)
+        if self.path == "/url":
+            return self.wfile.write(current_url().encode())
         if self.path == "/log":
             lines = LOG.read_bytes().splitlines(True)[-200:] if LOG.exists() else []
             return self.wfile.write(b"".join(lines))
@@ -107,6 +112,15 @@ def mcp(node):
     p.wait()
 
 
+def current_url():
+    """Adresse de l'onglet actif (le premier de la liste CDP)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{CDP}/json/list", timeout=2) as r:
+            return next((t["url"] for t in json.load(r) if t["type"] == "page"), "")
+    except (OSError, ValueError):
+        return ""
+
+
 def port_open(port):
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) == 0
@@ -152,7 +166,7 @@ def run():
                f"--remote-debugging-port={CDP}", "--window-position=0,0",
                f"--window-size={W},{H}", "--no-first-run", "--no-default-browser-check",
                "--password-store=basic", "--autoplay-policy=no-user-gesture-required",
-               "about:blank"])
+               "--kiosk", "--test-type", "--disable-infobars", "--disable-features=Translate", "about:blank"])
         wait_for(lambda: port_open(CDP), "Chromium")
         if (APP / "silverbullet").exists():
             spawn([str(APP / "silverbullet"), "publish", "-L", "127.0.0.1", "-p", str(WIKI), str(NOTES)])
@@ -204,6 +218,8 @@ def video(name, seconds):
     text = "(silence : la vidéo jouait-elle ?)" if silent else subprocess.run(["nice", WHISPER, "-ng", "-t", "4", "-l", "auto", "-nt", "-np",
                            "-m", MODEL, "-f", str(wav)],
                           capture_output=True, text=True, check=True).stdout
+    if sum(c.isalnum() for c in text) < 2:  # musique, bruit : whisper sort des signes
+        text = "(aucune parole reconnue : musique ou bruit ?)"
     frames = sorted(p.name for p in out.glob("*.jpg"))
     page = NOTES / f"{name}.md"
     page.write_text(note(name, seconds, m[1] if m else "?", text, frames), encoding="utf-8")
