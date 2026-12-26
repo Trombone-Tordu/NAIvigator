@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""NAIvigator : navigateur personnel pour agent IA, visible et audible en direct.
-
-  naivigator start | stop | status
-  naivigator video NOM [-t SECONDES] [-a]   enregistre l'écran et le son, en fait une note
-                                            (-a : ajoute rythme et spectrogramme)
-  naivigator run                       (utilisé par le service systemd)
-  naivigator mcp NODE                  (utilisé par mcp.json : journalise puis relaie)
-"""
+"""NAIvigator: a personal browser for AI agents, watched and heard live."""
 import argparse, array, collections, glob, http.server, json, math, os, queue, re, shutil, signal, socket
 import subprocess, sys, threading, time, urllib.request, wave
 from pathlib import Path
@@ -17,6 +10,29 @@ NOTES = Path(os.environ.get("NAIVIGATOR_NOTES", HOME / "naivigator-notes"))
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "naivigator"
 DISPLAY = ":77"
 W, H = 1280, 720
+# Langue du système : anglais par défaut, français si le système est en français.
+# ponytail: deux langues en ligne ; un fichier par langue à partir d'une troisième
+LOCALE = next((os.environ[k] for k in ("NAIVIGATOR_LANG", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "en_US")
+LOCALE = LOCALE.split(".")[0].split("@")[0].replace("_", "-")
+if LOCALE in ("C", "POSIX"):
+    LOCALE = "en-US"
+FR = LOCALE.lower().startswith("fr")
+
+
+def T(en, fr):
+    return fr if FR else en
+
+
+HELP = T("""  naivigator start | stop | status
+  naivigator video NAME [-t SECONDS] [-a]   record screen and sound into a note
+                                            (-a: add tempo and spectrogram)
+  naivigator run                            (used by the systemd service)
+  naivigator mcp NODE                       (used by mcp.json: log, then relay)""",
+         """  naivigator start | stop | status
+  naivigator video NOM [-t SECONDES] [-a]   enregistre l'écran et le son, en fait une note
+                                            (-a : ajoute rythme et spectrogramme)
+  naivigator run                            (utilisé par le service systemd)
+  naivigator mcp NODE                       (utilisé par mcp.json : journalise puis relaie)""")
 CDP, LIVE, WIKI = 9222, 8765, 3030  # tout sur 127.0.0.1
 PULSE = f"unix:{RUN}/pulse.sock"
 LOG = RUN / "commandes.log"
@@ -27,14 +43,14 @@ MODEL = os.environ.get("NAIVIGATOR_MODEL", str(HOME / ".local/share/whisper/mode
 GRAB = ["-f", "x11grab", "-draw_mouse", "0", "-framerate", "15", "-video_size", f"{W}x{H}", "-i", DISPLAY,
         "-f", "pulse", "-i", "ia.monitor"]
 
-PAGE = b"""<!doctype html><meta charset=utf-8><title>naivigator en direct</title>
+PAGE = """<!doctype html><meta charset=utf-8><title>@@title@@</title>
 <body style="margin:0;background:#111;color:#ddd;font:14px sans-serif;text-align:center">
-<p><button onclick="v.muted=!v.muted">Son on/off</button> direct du navigateur de l'IA <button id=hand>Prendre la main</button></p>
+<p><button onclick="v.muted=!v.muted">@@sound@@</button> @@live@@ <button id=hand>@@take@@</button></p>
 <div id=url style="font-family:monospace;padding:0 8px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></div>
 <video id=v src=/live.mp4 autoplay muted playsinline style="max-width:100%;max-height:calc(100vh - 135px)"></video>
 <style>body:has(>details[open]) video{max-height:calc(70vh - 115px)!important}</style>
 <details open style="position:fixed;bottom:0;left:0;right:0;background:#000;border-top:1px solid #444;text-align:left">
-<summary style="padding:6px;cursor:pointer">Commandes de l'IA</summary>
+<summary style="padding:6px;cursor:pointer">@@commands@@</summary>
 <pre id=log style="margin:0;padding:0 8px;height:30vh;overflow:auto;white-space:pre-wrap"></pre></details>
 <script>setInterval(async()=>{url.textContent=await(await fetch("/url")).text()},1000)</script>
 <script>setInterval(async()=>{const t=await(await fetch("/log")).text();if(log.textContent!==t){
@@ -44,7 +60,7 @@ let mine=false,queue=Promise.resolve();
 const post=a=>queue=queue.then(()=>fetch("/input",{method:"POST",body:JSON.stringify(a)})).catch(()=>{});
 const at=e=>{const r=v.getBoundingClientRect(),s=Math.min(r.width/1280,r.height/720);
 return{x:(e.clientX-r.left-(r.width-1280*s)/2)/s,y:(e.clientY-r.top-(r.height-720*s)/2)/s}};
-hand.onclick=()=>{mine=!mine;hand.textContent=mine?"Rendre la main":"Prendre la main";hand.blur();
+hand.onclick=()=>{mine=!mine;hand.textContent=mine?"@@give@@":"@@take@@";hand.blur();
 v.style.outline=mine?"3px solid orange":"";post({type:"take",on:mine})};
 setInterval(()=>mine&&post({type:"take",on:true}),5000);
 addEventListener("pagehide",()=>mine&&navigator.sendBeacon("/input",JSON.stringify({type:"take",on:false})));
@@ -59,17 +75,25 @@ post(plain?{type:"text",text:e.key}:{type:"key",key:(e.ctrlKey?"Control+":"")+(e
 <style>body:has(#side details[open]){padding-right:320px}
 body:has(#side details[open])>details{right:320px!important}</style>
 <div id=side style="position:fixed;top:0;right:0;max-height:100vh;overflow:auto;background:#000;border-left:1px solid #444;text-align:left">
-<details id=tr><summary style="padding:6px;cursor:pointer">Transcription</summary>
+<details id=tr><summary style="padding:6px;cursor:pointer">@@transcript@@</summary>
 <pre id=words style="margin:0;padding:0 8px;width:304px;height:45vh;overflow:auto;white-space:pre-wrap;font:15px sans-serif"></pre></details>
-<details id=a><summary style="padding:6px;cursor:pointer">Analyse audio</summary>
+<details id=a><summary style="padding:6px;cursor:pointer">@@analysis@@</summary>
 <div style="padding:0 8px;width:304px"><pre id=snd style="margin:0 0 6px;font:15px sans-serif"></pre>
-<img id=spec alt="spectrogramme" style="width:100%"></div></details></div>
+<img id=spec alt="@@spectrogram@@" style="width:100%"></div></details></div>
 <script>setInterval(async()=>{if(!a.open)return;snd.textContent=await(await fetch("/sound")).text();
-spec.src="/spectre.png?"+Date.now()},3000)</script>
+spec.src="/spectrum.png?"+Date.now()},3000)</script>
 <script>setInterval(async()=>{if(!tr.open)return;const t=await(await fetch("/transcript")).text();
 if(words.textContent!==t){words.textContent=t;words.scrollTop=words.scrollHeight}},1500)</script>
 <script>setInterval(()=>{if(v.paused)v.play().catch(()=>{});const b=v.buffered;if(b.length&&b.end(b.length-1)-v.currentTime>2)
 v.currentTime=b.end(b.length-1)-.3},2000)</script>"""
+for key, text in {
+        "title": T("naivigator live", "naivigator en direct"), "sound": T("Sound on/off", "Son on/off"),
+        "live": T("live view of the AI's browser", "direct du navigateur de l'IA"),
+        "take": T("Take control", "Prendre la main"), "give": T("Give back control", "Rendre la main"),
+        "commands": T("AI commands", "Commandes de l'IA"), "transcript": T("Transcript", "Transcription"),
+        "analysis": T("Audio analysis", "Analyse audio"), "spectrogram": T("spectrogram", "spectrogramme")}.items():
+    PAGE = PAGE.replace(f"@@{key}@@", text)
+PAGE = PAGE.encode()
 
 
 def held():
@@ -117,11 +141,11 @@ class Live(http.server.BaseHTTPRequestHandler):
         if kind == "take":
             if action.get("on") is True:
                 if not held():
-                    log("la personne prend la main")
+                    log(T("the user takes control", "la personne prend la main"))
                 HAND.touch()
             elif held():
                 HAND.unlink(missing_ok=True)
-                log("la personne rend la main")
+                log(T("the user gives back control", "la personne rend la main"))
         elif not held():
             return self.send_error(409)
         else:
@@ -136,7 +160,7 @@ class Live(http.server.BaseHTTPRequestHandler):
         types = {"/": "text/html", "/live.mp4": "video/mp4", "/log": "text/plain; charset=utf-8",
                  "/url": "text/plain; charset=utf-8",
                  "/transcript": "text/plain; charset=utf-8",
-                 "/sound": "text/plain; charset=utf-8", "/spectre.png": "image/png"}
+                 "/sound": "text/plain; charset=utf-8", "/spectrum.png": "image/png"}
         path = self.path.split("?")[0]
         if path not in types:
             return self.send_error(404)
@@ -150,8 +174,8 @@ class Live(http.server.BaseHTTPRequestHandler):
             return self.wfile.write(current_url().encode())
         if path == "/sound":
             return self.wfile.write(listener.read(words=False).encode())
-        if path == "/spectre.png":
-            png = RUN / "spectre.png"
+        if path == "/spectrum.png":
+            png = RUN / "spectrum.png"
             return self.wfile.write(png.read_bytes() if png.exists() else b"")
         if path == "/transcript":
             return self.wfile.write(listener.read().encode())
@@ -206,9 +230,10 @@ def mcp(node):
     for line in sys.stdin.buffer:
         if text := command(line):
             if held():
-                log(f"refusé (la personne a la main) : {text.split()[0]}")
+                log(T("refused (the user has control): ", "refusé (la personne a la main) : ") + text.split()[0])
                 reply = {"jsonrpc": "2.0", "id": json.loads(line).get("id"), "result": {"isError": True, "content": [
-                    {"type": "text", "text": "La personne a pris la main. Attends qu'elle la rende, puis réessaie."}]}}
+                    {"type": "text", "text": T("The user has taken control. Wait until they give it back, then retry.",
+                                              "La personne a pris la main. Attends qu'elle la rende, puis réessaie.")}]}}
                 sys.stdout.write(json.dumps(reply) + "\n")
                 sys.stdout.flush()
                 continue
@@ -281,7 +306,7 @@ class Listener:
         self.lines = collections.deque(maxlen=200)
         self.lock = threading.Lock()
         self.seen = self.words = 0.0
-        self.sound = "(à l'écoute…)"
+        self.sound = T("(listening…)", "(à l'écoute…)")
         self.thread = None
 
     def read(self, words=True):
@@ -294,7 +319,8 @@ class Listener:
                 self.thread.start()
         if not words:
             return self.sound
-        return "\n".join(self.lines) or "(à l'écoute, premier texte dans une douzaine de secondes)"
+        return "\n".join(self.lines) or T("(listening, first text in about twelve seconds)",
+                                          "(à l'écoute, premier texte dans une douzaine de secondes)")
 
     def listen(self):
         p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "pulse", "-i", "ia.monitor",
@@ -320,10 +346,11 @@ class Listener:
                 bpm = measure(previous + data, self.RATE)[1]
                 previous = data
                 if level < -55:
-                    self.sound = f"niveau {level:.0f} dB : silence"
+                    self.sound = T(f"level {level:.0f} dB: silence", f"niveau {level:.0f} dB : silence")
                     continue
-                spectrogram(data, RUN / "spectre.png", "-f", "s16le", "-ar", str(self.RATE), "-ac", "1")
-                self.sound = f"niveau {level:.0f} dB\nrythme : " + (f"environ {bpm} par minute" if bpm else "pas net")
+                spectrogram(data, RUN / "spectrum.png", "-f", "s16le", "-ar", str(self.RATE), "-ac", "1")
+                self.sound = (T(f"level {level:.0f} dB\ntempo: ", f"niveau {level:.0f} dB\nrythme : ") +
+                              (T(f"about {bpm} BPM", f"environ {bpm} par minute") if bpm else T("unclear", "pas net")))
                 if time.time() - self.words > 10:
                     continue
                 with wave.open(str(RUN / "direct.wav"), "wb") as w:
@@ -335,7 +362,7 @@ class Listener:
                 if text := whisper(RUN / "direct.wav", "-ac", "512"):
                     self.lines.append(f"{time.strftime('%H:%M:%S')}  {text}")
         except (OSError, subprocess.CalledProcessError) as e:
-            self.lines.append(f"(transcription indisponible : {e})")
+            self.lines.append(T(f"(transcription unavailable: {e})", f"(transcription indisponible : {e})"))
         finally:
             p.kill()
 
@@ -348,7 +375,7 @@ def wait_for(test, what):
         if test():
             return
         time.sleep(0.1)
-    sys.exit(f"naivigator : {what} n'a pas démarré")
+    sys.exit(T(f"naivigator: {what} did not start", f"naivigator : {what} n'a pas démarré"))
 
 
 def run():
@@ -357,11 +384,11 @@ def run():
     LOG.unlink(missing_ok=True)
     HAND.unlink(missing_ok=True)
     if not (NOTES / "index.md").exists():  # sinon SilverBullet lance son assistant
-        (NOTES / "index.md").write_text("# Vidéos analysées\n\n", encoding="utf-8")
+        (NOTES / "index.md").write_text(T("# Analyzed videos", "# Vidéos analysées") + "\n\n", encoding="utf-8")
     chromes = sorted(glob.glob(str(HOME / ".cache/ms-playwright/chromium-*/chrome-linux64/chrome")),
                      key=lambda p: int(re.search(r"chromium-(\d+)", p)[1]))
     if not chromes:
-        sys.exit("naivigator : Chromium de Playwright introuvable")
+        sys.exit(T("naivigator: Playwright Chromium not found", "naivigator : Chromium de Playwright introuvable"))
     procs = []
 
     def spawn(cmd, env=ENV):
@@ -384,17 +411,21 @@ def run():
                f"--remote-debugging-port={CDP}", "--window-position=0,0",
                f"--window-size={W},{H}", "--no-first-run", "--no-default-browser-check",
                "--password-store=basic", "--autoplay-policy=no-user-gesture-required",
-               "--kiosk", "--test-type", "--disable-infobars", "--disable-features=Translate", "about:blank"])
+               "--kiosk", "--test-type", "--disable-infobars", "--disable-features=Translate",
+               # le navigateur et les sites suivent la langue du système
+               f"--lang={LOCALE}", "--accept-lang=" + ",".join(dict.fromkeys([LOCALE, LOCALE[:2], "en"])),
+               "about:blank"], {**ENV, "LANGUAGE": LOCALE.replace("-", "_")})
         wait_for(lambda: port_open(CDP), "Chromium")
         if (APP / "silverbullet").exists():
             spawn([str(APP / "silverbullet"), "publish", "-L", "127.0.0.1", "-p", str(WIKI), str(NOTES)])
         server = http.server.ThreadingHTTPServer(("127.0.0.1", LIVE), Live)
         server.daemon_threads = True
         server.timeout = 1
-        print(f"naivigator prêt : direct :{LIVE}, notes :{WIKI}, CDP :{CDP}", flush=True)
+        print(T(f"naivigator ready: live :{LIVE}, notes :{WIKI}, CDP :{CDP}",
+                f"naivigator prêt : direct :{LIVE}, notes :{WIKI}, CDP :{CDP}"), flush=True)
         while all(p.poll() is None for p in procs):
             server.handle_request()
-        sys.exit("naivigator : un composant s'est arrêté")
+        sys.exit(T("naivigator: a component stopped", "naivigator : un composant s'est arrêté"))
     finally:
         for p in reversed(procs):
             p.terminate()
@@ -408,22 +439,23 @@ def run():
 def note(name, seconds, volume, transcript, frames, analysis=""):
     """Note Markdown d'une vidéo analysée, reliée à l'index."""
     shots = "\n".join(f"![{f}](videos/{name}/{f})" for f in frames)
-    return (f"# {name}\n\nRetour : [[index]]\n\n- durée enregistrée : {seconds} s\n"
-            f"- volume moyen : {volume}\n{analysis}\n"
-            f"## Paroles\n\n{transcript.strip() or '(aucune)'}\n\n"
-            f"## Images\n\n{shots}\n")
+    head = T(f"Back: [[index]]\n\n- recorded: {seconds} s\n- mean volume: {volume}",
+             f"Retour : [[index]]\n\n- durée enregistrée : {seconds} s\n- volume moyen : {volume}")
+    speech = transcript.strip() or T("(none)", "(aucune)")
+    return f"# {name}\n\n{head}\n{analysis}\n## {T('Speech', 'Paroles')}\n\n{speech}\n\n## Images\n\n{shots}\n"
 
 
 def video(name, seconds, audio=False):
     if not re.fullmatch(r"[\w-]+", name):
-        sys.exit("NOM : lettres, chiffres, - et _ seulement")
+        sys.exit(T("NAME: letters, digits, - and _ only", "NOM : lettres, chiffres, - et _ seulement"))
     out = NOTES / "videos" / name
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     if held():
-        sys.exit("La personne a pris la main : attendre qu'elle la rende.")
+        sys.exit(T("The user has control: wait until they give it back.",
+                   "La personne a pris la main : attendre qu'elle la rende."))
     log(f"naivigator video {name} -t {seconds}")
-    mp4, wav = out / "capture.mp4", out / "son.wav"
+    mp4, wav = out / "capture.mp4", out / "sound.wav"
     ff = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     subprocess.run([*ff, *GRAB, "-t", str(seconds), "-c:v", "libx264", "-preset", "veryfast",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", str(mp4)], env=ENV, check=True)
@@ -435,17 +467,19 @@ def video(name, seconds, audio=False):
                           "-f", "null", "-"], capture_output=True, text=True).stderr
     m = re.search(r"mean_volume: (.+)", vol)
     if m and float(m[1].split()[0]) < -60:  # whisper invente des mots sur du silence
-        text = "(silence : la vidéo jouait-elle ?)"
+        text = T("(silence: was the video playing?)", "(silence : la vidéo jouait-elle ?)")
     else:
-        text = whisper(wav) or "(aucune parole reconnue : musique ou bruit ?)"
+        text = whisper(wav) or T("(no speech recognized: music or noise?)",
+                                     "(aucune parole reconnue : musique ou bruit ?)")
     frames = sorted(p.name for p in out.glob("*.jpg"))
     analysis = ""
     if audio:  # seulement sur demande
         with wave.open(str(wav), "rb") as w:
             bpm = measure(w.readframes(w.getnframes()))[1]
-        spectrogram(wav, out / "spectre.png")
-        analysis = (f"- rythme estimé : {f'{bpm} par minute' if bpm else 'pas net'}\n\n"
-                    f"![spectrogramme](videos/{name}/spectre.png)\n")
+        spectrogram(wav, out / "spectrum.png")
+        tempo = T(f"{bpm} BPM", f"{bpm} par minute") if bpm else T("unclear", "pas net")
+        analysis = (T("- estimated tempo: ", "- rythme estimé : ") + tempo +
+                    f"\n\n![{T('spectrogram', 'spectrogramme')}](videos/{name}/spectrum.png)\n")
     page = NOTES / f"{name}.md"
     page.write_text(note(name, seconds, m[1] if m else "?", text, frames, analysis), encoding="utf-8")
     index = NOTES / "index.md"
@@ -453,14 +487,14 @@ def video(name, seconds, audio=False):
     if f"[[{name}]]" not in old:
         index.write_text(old + f"- [[{name}]]\n", encoding="utf-8")
     print(page.read_text(encoding="utf-8"))
-    print(f"Images à regarder : {out}")
+    print(T("Images to look at: ", "Images à regarder : ") + str(out))
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="naivigator", description=__doc__,
+    ap = argparse.ArgumentParser(prog="naivigator", description=__doc__ + "\n\n" + HELP,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["start", "stop", "status", "run", "video", "mcp"])
-    ap.add_argument("name", nargs="?")
+    ap.add_argument("name", nargs="?", metavar=T("NAME", "NOM"))
     ap.add_argument("-t", "--seconds", type=int, default=30)
     ap.add_argument("-a", "--audio", action="store_true")
     a = ap.parse_args()
@@ -470,7 +504,7 @@ def main():
         mcp(a.name or "node")
     elif a.cmd == "video":
         if not a.name or a.seconds < 1:
-            ap.error("usage : naivigator video NOM [-t SECONDES]")
+            ap.error(T("usage: naivigator video NAME [-t SECONDS]", "usage : naivigator video NOM [-t SECONDES]"))
         video(a.name, a.seconds, a.audio)
     else:
         sys.exit(subprocess.call(["systemctl", "--user", a.cmd, "naivigator"]))

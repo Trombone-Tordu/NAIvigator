@@ -14,4 +14,7 @@ profile naivigator-chromium /home/*/.cache/ms-playwright/chromium-*/chrome-linux
 }
 EOF
 apparmor_parser -r /etc/apparmor.d/naivigator-chromium
-echo "OK : son et bac à sable prêts."
+case "${LC_ALL:-${LANG:-}}" in
+  fr*) echo "OK : son et bac à sable prêts." ;;
+  *) echo "OK: sound and sandbox are ready." ;;
+esac

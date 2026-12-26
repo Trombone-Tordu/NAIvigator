@@ -3,8 +3,10 @@
 set -eu
 cd "$(dirname "$(readlink -f "$0")")"
 PATH="$HOME/.local/bin:$PATH"
+# say "english" "français" : langue du système
+say() { case "${NAIVIGATOR_LANG:-${LC_ALL:-${LANG:-}}}" in fr*) echo "$2" ;; *) echo "$1" ;; esac; }
 for c in Xvfb pulseaudio ffmpeg node npm curl unzip python3; do
-  command -v "$c" >/dev/null || { echo "Manque : $c"; exit 1; }
+  command -v "$c" >/dev/null || { say "Missing: $c" "Manque : $c"; exit 1; }
 done
 
 npm install --no-fund --no-audit @playwright/mcp@0.0.78
@@ -25,7 +27,7 @@ chmod +x naivigator
 ln -sfn "$PWD/naivigator" "$HOME/.local/bin/naivigator"
 cat > "$HOME/.config/systemd/user/naivigator.service" <<EOF
 [Unit]
-Description=Navigateur pour agent IA (naivigator)
+Description=Browser for AI agents (naivigator)
 
 [Service]
 ExecStart=$PWD/naivigator run
@@ -35,4 +37,5 @@ cat > mcp.json <<EOF
 {"mcpServers": {"naivigator": {"command": "$PWD/naivigator",
   "args": ["mcp", "$(command -v node)"]}}}
 EOF
-echo "Installé. Démarrer : naivigator start   (rien n'est lancé au démarrage de la machine)"
+say "Installed. Start with: naivigator start   (nothing runs at boot)" \
+    "Installé. Démarrer : naivigator start   (rien n'est lancé au démarrage de la machine)"

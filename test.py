@@ -49,17 +49,17 @@ try:
     send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                         "clientInfo": {"name": "test", "version": "1"}})
     send("notifications/initialized", reply=False)
-    print("outils :", len(send("tools/list")["tools"]))
+    print("tools:", len(send("tools/list")["tools"]))
     tool("browser_navigate", url="http://127.0.0.1:8899/test.webm")
     tool("browser_evaluate", function="() => { const v = document.querySelector('video');"
                                       " v.currentTime = 0; return v.play() }")
     out = subprocess.run([sys.executable, str(APP / "naivigator"), "video", "test-jfk", "-t", "20"],
                          capture_output=True, text=True, check=True).stdout
     print(out)
-    assert "country" in out.lower(), "parole non transcrite"
-    assert float(re.search(r"volume moyen : (-?[\d.]+)", out)[1]) > -50, "silence"
+    assert "country" in out.lower(), "speech not transcribed"
+    assert float(re.search(r"(-?[\d.]+) dB", out)[1]) > -50, "silence"
     log = __import__("urllib.request").request.urlopen("http://127.0.0.1:8765/log").read().decode()
-    assert "browser_navigate" in log and "naivigator video test-jfk" in log, "commandes non journalisées"
+    assert "browser_navigate" in log and "naivigator video test-jfk" in log, "commands not logged"
     # prise en main : l'agent est refusé, la personne clique et tape, puis rend la main
     (test / "form.html").write_text("<meta charset=utf-8><input style='position:fixed;left:0;top:0;width:400px;height:100px'>",
                                     encoding="utf-8")
@@ -72,11 +72,11 @@ try:
         except OSError as e:
             return e.code
 
-    assert post({"type": "take", "on": True}, "http://exemple.invalid") == 403, "origine étrangère acceptée"
-    assert post({"type": "click", "x": 50, "y": 50}) == 409, "action sans avoir la main"
+    assert post({"type": "take", "on": True}, "http://exemple.invalid") == 403, "foreign origin accepted"
+    assert post({"type": "click", "x": 50, "y": 50}) == 409, "action without control"
     post({"type": "take", "on": True})
     refused = send("tools/call", {"name": "browser_snapshot", "arguments": {}}, may_fail=True)
-    assert refused.get("isError") and "pris la main" in refused["content"][0]["text"], refused
+    assert refused.get("isError"), refused
     post({"type": "click", "x": 50, "y": 50})
     post({"type": "text", "text": "Été 2026x"})
     post({"type": "key", "key": "Backspace"})

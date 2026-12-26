@@ -17,7 +17,7 @@ const queue = lines[Symbol.asyncIterator](); // créée tout de suite : rien n'e
       else if (a.type === "text") await page.keyboard.insertText(a.text);
       else if (a.type === "key") await page.keyboard.press(a.key);
     } catch (e) {
-      console.error("prise en main :", e.message.split("\n")[0]); // jamais le contenu tapé
+      console.error("takeover:", e.message.split("\n")[0]); // jamais le contenu tapé
     }
   }
   process.exit(0);

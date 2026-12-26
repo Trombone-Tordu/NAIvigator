@@ -1,80 +1,80 @@
 # NAIvigator
 
-Un navigateur personnel pour agent IA sur un serveur Linux sans écran. L'agent le
-pilote entièrement, vous le regardez et l'écoutez en direct, et les vidéos qu'il
-ouvre deviennent des notes reliées (images + paroles).
+[Français](README.fr.md)
 
-| Besoin | Brique utilisée |
+A personal browser for AI agents on a headless Linux server. The agent drives it
+completely, you watch and hear it live, and the videos it opens become linked notes
+(images + speech).
+
+| Need | Building block |
 |---|---|
-| Navigateur | Chromium de Playwright, sur un écran virtuel Xvfb |
-| Pilotage par l'IA | [Playwright MCP](https://github.com/microsoft/playwright-mcp) |
-| Son | PulseAudio privé (sortie virtuelle) |
-| Direct | ffmpeg, MP4 fragmenté dans une page web |
-| Analyse vidéo | ffmpeg (images) + whisper.cpp sur CPU (paroles) |
-| Notes | [SilverBullet](https://silverbullet.md), Markdown et `[[liens]]` |
+| Browser | Playwright's Chromium on an Xvfb virtual screen |
+| AI control | [Playwright MCP](https://github.com/microsoft/playwright-mcp) |
+| Sound | private PulseAudio (virtual output) |
+| Live view | ffmpeg, fragmented MP4 in a web page |
+| Video analysis | ffmpeg (images) + whisper.cpp on CPU (speech) |
+| Notes | [SilverBullet](https://silverbullet.md), Markdown and `[[links]]` |
 
-## Installation
+## Install
 
-Prérequis : `Xvfb`, `ffmpeg`, `node`/`npm`, `python3`, `curl`, `unzip`, et pour les
-paroles [whisper.cpp](https://github.com/ggml-org/whisper.cpp) avec un modèle.
-Testé sur Ubuntu 26.04.
-
-```sh
-sudo sh install-sudo.sh   # PulseAudio + profil AppArmor du bac à sable
-sh install.sh             # sans sudo
-naivigator start              # naivigator stop / status
-```
-
-Chemins de whisper.cpp : variables `NAIVIGATOR_WHISPER` et `NAIVIGATOR_MODEL`
-(dans le service : `systemctl --user edit naivigator`).
-
-## Regarder et écouter
-
-Tout écoute sur `127.0.0.1`. Depuis votre poste :
+Requirements: `Xvfb`, `ffmpeg`, `node`/`npm`, `python3`, `curl`, `unzip`, and for speech
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) with a model. Tested on Ubuntu 26.04.
 
 ```sh
-ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 UTILISATEUR@SERVEUR
+sudo sh install-sudo.sh   # PulseAudio + AppArmor profile for the sandbox
+sh install.sh             # no sudo
+naivigator start          # naivigator stop / status
 ```
 
-- direct : <http://127.0.0.1:8765> (fenêtre sans barres, adresse affichée au-dessus ; bouton « Son on/off »,
-  quelques secondes de retard ;
-  le volet du bas liste les commandes de l'agent, texte saisi compris ;
-  le volet de droite transcrit le son en direct, avec une douzaine de secondes de retard,
-  et analyse le son, musique comprise : niveau, rythme estimé, spectrogramme)
-- notes : <http://127.0.0.1:3030> (lecture seule)
+whisper.cpp paths: `NAIVIGATOR_WHISPER` and `NAIVIGATOR_MODEL`
+(for the service: `systemctl --user edit naivigator`).
 
-« Prendre la main » : cliquer, défiler, taper et coller dans le direct (image en
-retard de quelques secondes). L'agent est refusé pendant ce temps et la frappe n'est pas
-journalisée. Ensuite, il agit avec les sessions que vous avez ouvertes : déconnectez-vous
-si vous ne le voulez pas.
+## Language
 
-## Brancher un agent
+English by default. The live view, notes, messages and browser follow the system locale;
+the interface is translated into French, other locales get English (the browser itself and
+websites still use your locale). Override with `NAIVIGATOR_LANG=fr_CA`.
 
-`install.sh` génère `mcp.json`. Sur le serveur :
+## Watch and listen
+
+Everything listens on `127.0.0.1`. From your computer:
+
+```sh
+ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 USER@SERVER
+```
+
+- live view: <http://127.0.0.1:8765>: bare browser window with the address shown above it,
+  sound toggle, agent command panel (including typed text), live transcript (about twelve
+  seconds behind) and audio analysis (level, estimated tempo, spectrogram)
+- notes: <http://127.0.0.1:3030> (read-only)
+
+**Take control**: click, scroll, type and paste inside the live view (CAPTCHA, sign-in).
+The agent is refused meanwhile and your keystrokes are not logged. Afterwards it acts with
+whatever sessions you opened: sign out if you do not want that.
+
+## Connect an agent
+
+`install.sh` writes `mcp.json`. On the server:
 
 ```sh
 claude --mcp-config ~/naivigator/mcp.json
 ```
 
-Depuis un autre poste, la commande MCP est `ssh UTILISATEUR@SERVEUR <command> <args>`
-avec les valeurs de `mcp.json`. Consignes pour l'agent : [AGENT.md](AGENT.md).
+From another computer, the MCP command is `ssh USER@SERVER <command> <args>` with the values
+from `mcp.json`. Instructions for the agent: [AGENT.md](AGENT.md).
 
-## Vérifier
+## Videos and checks
 
-`python3 test.py` (service démarré) : ouvre une vidéo avec de la parole via MCP,
-l'enregistre et vérifie la transcription et le son.
+`naivigator video NAME -t 30` records into a note; add `-a` for tempo and spectrogram.
+`python3 test.py` (service running) checks the whole chain.
 
-`naivigator video NOM -t 30 -a` ajoute à la note le rythme estimé et un spectrogramme
-(absents par défaut).
+## Limits and security
 
-## Limites et sécurité
-
-- L'enregistrement se fait en temps réel, et filme tout l'écran du navigateur.
-- whisper ne transcrit que la parole : pour la musique et les bruits, l'agent
-  dispose du niveau, du rythme estimé et du spectrogramme, pas d'une véritable écoute.
-- Contenus protégés (DRM : Netflix, etc.) : non pris en charge.
-- Tout utilisateur local du serveur peut piloter le navigateur (port 9222).
-- L'agent navigue depuis le serveur : il peut atteindre ses services locaux, et une
-  page malveillante peut tenter de le manipuler. Surveillez-le.
-- Le profil AppArmor autorise les espaces de noms utilisateur au Chromium de
-  Playwright (chemin dans `/home`), pour garder son bac à sable actif.
+- Recording happens in real time and captures the whole browser screen.
+- whisper only transcribes speech; music is described by numbers and a spectrogram, not heard.
+- DRM content (Netflix, etc.) is not supported.
+- Any local user of the server can drive the browser (port 9222).
+- The agent browses from the server: it can reach local services there, and a malicious page
+  may try to manipulate it. Keep an eye on it.
+- The AppArmor profile allows user namespaces for Playwright's Chromium (a path under
+  `/home`), so that its sandbox stays on.
