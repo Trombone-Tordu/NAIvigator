@@ -99,7 +99,10 @@ def run():
                "-L", f"module-native-protocol-unix socket={RUN}/pulse.sock"],
               {**os.environ, "PULSE_RUNTIME_PATH": str(RUN / "pulse")})
         wait_for((RUN / "pulse.sock").exists, "pulseaudio")
-        spawn([chromes[-1], f"--user-data-dir={HOME}/.local/share/ia-nav/profil",
+        profile = HOME / ".local/share/ia-nav/profil"
+        # sans cela les anciens onglets reviennent et masquent celui de l'agent
+        shutil.rmtree(profile / "Default/Sessions", ignore_errors=True)
+        spawn([chromes[-1], f"--user-data-dir={profile}",
                f"--remote-debugging-port={CDP}", "--window-position=0,0",
                f"--window-size={W},{H}", "--no-first-run", "--no-default-browser-check",
                "--password-store=basic", "--autoplay-policy=no-user-gesture-required",
@@ -150,7 +153,8 @@ def video(name, seconds):
                           "-f", "null", "-"], capture_output=True, text=True).stderr
     m = re.search(r"mean_volume: (.+)", vol)
     # CPU et priorité basse : la carte graphique reste à d'autres
-    text = subprocess.run(["nice", WHISPER, "-ng", "-t", "4", "-l", "auto", "-nt", "-np",
+    silent = m and float(m[1].split()[0]) < -60  # whisper invente des mots sur du silence
+    text = "(silence : la vidéo jouait-elle ?)" if silent else subprocess.run(["nice", WHISPER, "-ng", "-t", "4", "-l", "auto", "-nt", "-np",
                            "-m", MODEL, "-f", str(wav)],
                           capture_output=True, text=True, check=True).stdout
     frames = sorted(p.name for p in out.glob("*.jpg"))
