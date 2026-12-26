@@ -6,8 +6,8 @@
   naivigator run                       (utilisé par le service systemd)
   naivigator mcp NODE                  (utilisé par mcp.json : journalise puis relaie)
 """
-import argparse, glob, http.server, json, os, re, shutil, signal, socket, subprocess, sys
-import threading, time, urllib.request
+import argparse, array, collections, glob, http.server, json, math, os, queue, re, shutil, signal, socket
+import subprocess, sys, threading, time, urllib.request, wave
 from pathlib import Path
 
 HOME = Path.home()
@@ -30,13 +30,25 @@ PAGE = b"""<!doctype html><meta charset=utf-8><title>naivigator en direct</title
 <p><button onclick="v.muted=!v.muted">Son on/off</button> direct du navigateur de l'IA</p>
 <div id=url style="font-family:monospace;padding:0 8px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></div>
 <video id=v src=/live.mp4 autoplay muted playsinline style="max-width:100%;max-height:calc(100vh - 135px)"></video>
-<style>body:has(details[open]) video{max-height:calc(70vh - 115px)!important}</style>
+<style>body:has(>details[open]) video{max-height:calc(70vh - 115px)!important}</style>
 <details open style="position:fixed;bottom:0;left:0;right:0;background:#000;border-top:1px solid #444;text-align:left">
 <summary style="padding:6px;cursor:pointer">Commandes de l'IA</summary>
 <pre id=log style="margin:0;padding:0 8px;height:30vh;overflow:auto;white-space:pre-wrap"></pre></details>
 <script>setInterval(async()=>{url.textContent=await(await fetch("/url")).text()},1000)</script>
 <script>setInterval(async()=>{const t=await(await fetch("/log")).text();if(log.textContent!==t){
 log.textContent=t;log.scrollTop=log.scrollHeight}},1000)</script>
+<style>body:has(#side details[open]){padding-right:320px}
+body:has(#side details[open])>details{right:320px!important}</style>
+<div id=side style="position:fixed;top:0;right:0;max-height:100vh;overflow:auto;background:#000;border-left:1px solid #444;text-align:left">
+<details id=tr><summary style="padding:6px;cursor:pointer">Transcription</summary>
+<pre id=words style="margin:0;padding:0 8px;width:304px;height:45vh;overflow:auto;white-space:pre-wrap;font:15px sans-serif"></pre></details>
+<details id=a><summary style="padding:6px;cursor:pointer">Analyse audio</summary>
+<div style="padding:0 8px;width:304px"><pre id=snd style="margin:0 0 6px;font:15px sans-serif"></pre>
+<img id=spec alt="spectrogramme" style="width:100%"></div></details></div>
+<script>setInterval(async()=>{if(!a.open)return;snd.textContent=await(await fetch("/sound")).text();
+spec.src="/spectre.png?"+Date.now()},3000)</script>
+<script>setInterval(async()=>{if(!tr.open)return;const t=await(await fetch("/transcript")).text();
+if(words.textContent!==t){words.textContent=t;words.scrollTop=words.scrollHeight}},1500)</script>
 <script>setInterval(()=>{const b=v.buffered;if(b.length&&b.end(b.length-1)-v.currentTime>2)
 v.currentTime=b.end(b.length-1)-.3},2000)</script>"""
 
@@ -47,18 +59,28 @@ class Live(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Host") not in (f"127.0.0.1:{LIVE}", f"localhost:{LIVE}"):
             return self.send_error(403)
         types = {"/": "text/html", "/live.mp4": "video/mp4", "/log": "text/plain; charset=utf-8",
-                 "/url": "text/plain; charset=utf-8"}
-        if self.path not in types:
+                 "/url": "text/plain; charset=utf-8",
+                 "/transcript": "text/plain; charset=utf-8",
+                 "/sound": "text/plain; charset=utf-8", "/spectre.png": "image/png"}
+        path = self.path.split("?")[0]
+        if path not in types:
             return self.send_error(404)
         self.send_response(200)
-        self.send_header("Content-Type", types[self.path])
+        self.send_header("Content-Type", types[path])
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        if self.path == "/":
+        if path == "/":
             return self.wfile.write(PAGE)
-        if self.path == "/url":
+        if path == "/url":
             return self.wfile.write(current_url().encode())
-        if self.path == "/log":
+        if path == "/sound":
+            return self.wfile.write(listener.read(words=False).encode())
+        if path == "/spectre.png":
+            png = RUN / "spectre.png"
+            return self.wfile.write(png.read_bytes() if png.exists() else b"")
+        if path == "/transcript":
+            return self.wfile.write(listener.read().encode())
+        if path == "/log":
             lines = LOG.read_bytes().splitlines(True)[-200:] if LOG.exists() else []
             return self.wfile.write(b"".join(lines))
         # un ffmpeg par spectateur : suffisant pour une seule personne
@@ -126,6 +148,116 @@ def port_open(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def measure(pcm, rate=16000):
+    """Niveau (dB) et rythme estimé (battements/min, ou None) d'un son 16 bits mono."""
+    x = array.array("h", pcm[:len(pcm) // 2 * 2])
+    if not x:
+        return -91.0, None
+    hop = rate // 100  # trames de 10 ms
+    energy = [sum(v * v for v in x[i:i + hop]) / hop for i in range(0, len(x) - hop + 1, hop)]
+    level = 10 * math.log10(sum(energy) / len(energy) / 32768 ** 2 + 1e-10) if energy else -91.0
+    # attaques = hausses d'énergie ; leur période la plus répétée donne le rythme
+    onset = [max(0.0, math.sqrt(b) - math.sqrt(a)) for a, b in zip(energy, energy[1:])]
+    if len(onset) < 300:
+        return level, None
+    mean = sum(onset) / len(onset)
+    onset = [o - mean for o in onset]
+
+    def corr(lag):
+        return sum(a * b for a, b in zip(onset, onset[lag:])) / (len(onset) - lag)
+
+    lag = max(range(33, 101), key=corr)  # 60 à 180 par minute
+    # ponytail: peut donner le double ou la moitié du tempo ; aubio si la précision compte
+    return level, round(6000 / lag) if corr(lag) > 0.15 * corr(0) > 0 else None
+
+
+def spectrogram(source, png, *input_args):
+    """Image des fréquences dans le temps (graves en bas)."""
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *input_args, "-i", "pipe:0" if
+                    isinstance(source, bytes) else str(source), "-lavfi",
+                    "showspectrumpic=s=600x300:legend=0:fscale=log", "-frames:v", "1", str(png)],
+                   input=source if isinstance(source, bytes) else None, check=True)
+
+
+def whisper(wav, *extra):
+    """Paroles d'un fichier son ; CPU et priorité basse : la carte graphique reste à d'autres."""
+    text = subprocess.run(["nice", WHISPER, "-ng", "-t", "4", "-l", "auto", "-nt", "-np", *extra,
+                           "-m", MODEL, "-f", str(wav)],
+                          capture_output=True, check=True).stdout.decode("utf-8", "replace").strip()
+    # musique, bruit : whisper sort des signes isolés
+    return text if len({c for c in text if c.isalnum()}) >= 2 else ""
+
+
+class Listener:
+    """Transcription du direct, seulement pendant que quelqu'un la lit."""
+    RATE, SECONDS = 16000, 6
+
+    def __init__(self):
+        self.lines = collections.deque(maxlen=200)
+        self.lock = threading.Lock()
+        self.seen = self.words = 0.0
+        self.sound = "(à l'écoute…)"
+        self.thread = None
+
+    def read(self, words=True):
+        with self.lock:
+            self.seen = time.time()
+            if words:
+                self.words = self.seen
+            if not (self.thread and self.thread.is_alive()):
+                self.thread = threading.Thread(target=self.listen, daemon=True)
+                self.thread.start()
+        if not words:
+            return self.sound
+        return "\n".join(self.lines) or "(à l'écoute, premier texte dans une douzaine de secondes)"
+
+    def listen(self):
+        p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "pulse", "-i", "ia.monitor",
+                              "-ar", str(self.RATE), "-ac", "1", "-f", "s16le", "pipe:1"],
+                             stdout=subprocess.PIPE, env=ENV)
+        chunks = queue.Queue(maxsize=2)  # en retard : on saute le plus vieux plutôt que s'accumuler
+
+        def record():
+            while data := p.stdout.read(self.RATE * 2 * self.SECONDS):
+                if chunks.full():
+                    chunks.get_nowait()
+                chunks.put(data)
+
+        threading.Thread(target=record, daemon=True).start()
+        previous = b""  # le rythme se juge mieux sur 12 s que sur 6
+        try:
+            while time.time() - self.seen < 10:
+                try:
+                    data = chunks.get(timeout=1)
+                except queue.Empty:
+                    continue
+                level = measure(data, self.RATE)[0]
+                bpm = measure(previous + data, self.RATE)[1]
+                previous = data
+                if level < -55:
+                    self.sound = f"niveau {level:.0f} dB : silence"
+                    continue
+                spectrogram(data, RUN / "spectre.png", "-f", "s16le", "-ar", str(self.RATE), "-ac", "1")
+                self.sound = f"niveau {level:.0f} dB\nrythme : " + (f"environ {bpm} par minute" if bpm else "pas net")
+                if time.time() - self.words > 10:
+                    continue
+                with wave.open(str(RUN / "direct.wav"), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(self.RATE)
+                    w.writeframes(data)
+                # ponytail: découpe fixe, un mot peut être coupé ; fenêtre glissante si ça gêne
+                if text := whisper(RUN / "direct.wav", "-ac", "512"):
+                    self.lines.append(f"{time.strftime('%H:%M:%S')}  {text}")
+        except (OSError, subprocess.CalledProcessError) as e:
+            self.lines.append(f"(transcription indisponible : {e})")
+        finally:
+            p.kill()
+
+
+listener = Listener()
+
+
 def wait_for(test, what):
     for _ in range(1200):  # 2 min : démarrage lent sur disques rotatifs
         if test():
@@ -187,11 +319,12 @@ def run():
                 p.kill()
 
 
-def note(name, seconds, volume, transcript, frames):
+def note(name, seconds, volume, transcript, frames, bpm=None):
     """Note Markdown d'une vidéo analysée, reliée à l'index."""
     shots = "\n".join(f"![{f}](videos/{name}/{f})" for f in frames)
     return (f"# {name}\n\nRetour : [[index]]\n\n- durée enregistrée : {seconds} s\n"
-            f"- volume moyen : {volume}\n\n## Paroles\n\n{transcript.strip() or '(aucune)'}\n\n"
+            f"- volume moyen : {volume}\n- rythme estimé : {f'{bpm} par minute' if bpm else 'pas net'}\n\n"
+            f"![spectrogramme](videos/{name}/spectre.png)\n\n## Paroles\n\n{transcript.strip() or '(aucune)'}\n\n"
             f"## Images\n\n{shots}\n")
 
 
@@ -213,16 +346,16 @@ def video(name, seconds):
     vol = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(wav), "-af", "volumedetect",
                           "-f", "null", "-"], capture_output=True, text=True).stderr
     m = re.search(r"mean_volume: (.+)", vol)
-    # CPU et priorité basse : la carte graphique reste à d'autres
-    silent = m and float(m[1].split()[0]) < -60  # whisper invente des mots sur du silence
-    text = "(silence : la vidéo jouait-elle ?)" if silent else subprocess.run(["nice", WHISPER, "-ng", "-t", "4", "-l", "auto", "-nt", "-np",
-                           "-m", MODEL, "-f", str(wav)],
-                          capture_output=True, text=True, check=True).stdout
-    if sum(c.isalnum() for c in text) < 2:  # musique, bruit : whisper sort des signes
-        text = "(aucune parole reconnue : musique ou bruit ?)"
+    if m and float(m[1].split()[0]) < -60:  # whisper invente des mots sur du silence
+        text = "(silence : la vidéo jouait-elle ?)"
+    else:
+        text = whisper(wav) or "(aucune parole reconnue : musique ou bruit ?)"
     frames = sorted(p.name for p in out.glob("*.jpg"))
+    with wave.open(str(wav), "rb") as w:
+        bpm = measure(w.readframes(w.getnframes()))[1]
+    spectrogram(wav, out / "spectre.png")
     page = NOTES / f"{name}.md"
-    page.write_text(note(name, seconds, m[1] if m else "?", text, frames), encoding="utf-8")
+    page.write_text(note(name, seconds, m[1] if m else "?", text, frames, bpm), encoding="utf-8")
     index = NOTES / "index.md"
     old = index.read_text(encoding="utf-8")
     if f"[[{name}]]" not in old:

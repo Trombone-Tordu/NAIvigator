@@ -8,6 +8,10 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parent
 JFK = os.environ.get("JFK_WAV", str(Path.home() / "bench-whisper/whisper.cpp/samples/jfk.wav"))
+# rythme : des clics à 120 par minute doivent donner 120
+nv = __import__("runpy").run_path(str(APP / "naivigator"), run_name="nv")
+clics = (b"\x00\x40" * 800 + b"\x00\x00" * 7200) * 12
+assert nv["measure"](clics)[1] == 120, nv["measure"](clics)
 test = APP / "test"
 test.mkdir(exist_ok=True)
 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",

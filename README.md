@@ -38,7 +38,9 @@ ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 UTILISATEUR@SERVEUR
 
 - direct : <http://127.0.0.1:8765> (fenêtre sans barres, adresse affichée au-dessus ; bouton « Son on/off »,
   quelques secondes de retard ;
-  le volet du bas liste les commandes de l'agent, texte saisi compris)
+  le volet du bas liste les commandes de l'agent, texte saisi compris ;
+  le volet de droite transcrit le son en direct, avec une douzaine de secondes de retard,
+  et analyse le son, musique comprise : niveau, rythme estimé, spectrogramme)
 - notes : <http://127.0.0.1:3030> (lecture seule)
 
 ## Brancher un agent
@@ -60,7 +62,8 @@ l'enregistre et vérifie la transcription et le son.
 ## Limites et sécurité
 
 - L'enregistrement se fait en temps réel, et filme tout l'écran du navigateur.
-- whisper ne transcrit que la parole : la musique et les bruits ne sont pas décrits.
+- whisper ne transcrit que la parole : pour la musique et les bruits, l'agent
+  dispose du niveau, du rythme estimé et du spectrogramme, pas d'une véritable écoute.
 - Contenus protégés (DRM : Netflix, etc.) : non pris en charge.
 - Tout utilisateur local du serveur peut piloter le navigateur (port 9222).
 - L'agent navigue depuis le serveur : il peut atteindre ses services locaux, et une
