@@ -2,7 +2,8 @@
 """NAIvigator : navigateur personnel pour agent IA, visible et audible en direct.
 
   naivigator start | stop | status
-  naivigator video NOM [-t SECONDES]   enregistre l'écran et le son, en fait une note
+  naivigator video NOM [-t SECONDES] [-a]   enregistre l'écran et le son, en fait une note
+                                            (-a : ajoute rythme et spectrogramme)
   naivigator run                       (utilisé par le service systemd)
   naivigator mcp NODE                  (utilisé par mcp.json : journalise puis relaie)
 """
@@ -319,16 +320,16 @@ def run():
                 p.kill()
 
 
-def note(name, seconds, volume, transcript, frames, bpm=None):
+def note(name, seconds, volume, transcript, frames, analysis=""):
     """Note Markdown d'une vidéo analysée, reliée à l'index."""
     shots = "\n".join(f"![{f}](videos/{name}/{f})" for f in frames)
     return (f"# {name}\n\nRetour : [[index]]\n\n- durée enregistrée : {seconds} s\n"
-            f"- volume moyen : {volume}\n- rythme estimé : {f'{bpm} par minute' if bpm else 'pas net'}\n\n"
-            f"![spectrogramme](videos/{name}/spectre.png)\n\n## Paroles\n\n{transcript.strip() or '(aucune)'}\n\n"
+            f"- volume moyen : {volume}\n{analysis}\n"
+            f"## Paroles\n\n{transcript.strip() or '(aucune)'}\n\n"
             f"## Images\n\n{shots}\n")
 
 
-def video(name, seconds):
+def video(name, seconds, audio=False):
     if not re.fullmatch(r"[\w-]+", name):
         sys.exit("NOM : lettres, chiffres, - et _ seulement")
     out = NOTES / "videos" / name
@@ -351,11 +352,15 @@ def video(name, seconds):
     else:
         text = whisper(wav) or "(aucune parole reconnue : musique ou bruit ?)"
     frames = sorted(p.name for p in out.glob("*.jpg"))
-    with wave.open(str(wav), "rb") as w:
-        bpm = measure(w.readframes(w.getnframes()))[1]
-    spectrogram(wav, out / "spectre.png")
+    analysis = ""
+    if audio:  # seulement sur demande
+        with wave.open(str(wav), "rb") as w:
+            bpm = measure(w.readframes(w.getnframes()))[1]
+        spectrogram(wav, out / "spectre.png")
+        analysis = (f"- rythme estimé : {f'{bpm} par minute' if bpm else 'pas net'}\n\n"
+                    f"![spectrogramme](videos/{name}/spectre.png)\n")
     page = NOTES / f"{name}.md"
-    page.write_text(note(name, seconds, m[1] if m else "?", text, frames, bpm), encoding="utf-8")
+    page.write_text(note(name, seconds, m[1] if m else "?", text, frames, analysis), encoding="utf-8")
     index = NOTES / "index.md"
     old = index.read_text(encoding="utf-8")
     if f"[[{name}]]" not in old:
@@ -370,6 +375,7 @@ def main():
     ap.add_argument("cmd", choices=["start", "stop", "status", "run", "video", "mcp"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("-t", "--seconds", type=int, default=30)
+    ap.add_argument("-a", "--audio", action="store_true")
     a = ap.parse_args()
     if a.cmd == "run":
         run()
@@ -378,7 +384,7 @@ def main():
     elif a.cmd == "video":
         if not a.name or a.seconds < 1:
             ap.error("usage : naivigator video NOM [-t SECONDES]")
-        video(a.name, a.seconds)
+        video(a.name, a.seconds, a.audio)
     else:
         sys.exit(subprocess.call(["systemctl", "--user", a.cmd, "naivigator"]))
 

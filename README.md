@@ -59,6 +59,9 @@ avec les valeurs de `mcp.json`. Consignes pour l'agent : [AGENT.md](AGENT.md).
 `python3 test.py` (service démarré) : ouvre une vidéo avec de la parole via MCP,
 l'enregistre et vérifie la transcription et le son.
 
+`naivigator video NOM -t 30 -a` ajoute à la note le rythme estimé et un spectrogramme
+(absents par défaut).
+
 ## Limites et sécurité
 
 - L'enregistrement se fait en temps réel, et filme tout l'écran du navigateur.
