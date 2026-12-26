@@ -54,6 +54,8 @@ try:
     print(out)
     assert "country" in out.lower(), "parole non transcrite"
     assert float(re.search(r"volume moyen : (-?[\d.]+)", out)[1]) > -50, "silence"
+    log = __import__("urllib.request").request.urlopen("http://127.0.0.1:8765/log").read().decode()
+    assert "browser_navigate" in log and "naivigator video test-jfk" in log, "commandes non journalisées"
     print("OK")
 finally:
     mcp.terminate()

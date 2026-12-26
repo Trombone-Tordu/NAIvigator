@@ -32,7 +32,7 @@ ExecStart=$PWD/naivigator run
 EOF
 systemctl --user daemon-reload
 cat > mcp.json <<EOF
-{"mcpServers": {"naivigator": {"command": "$(command -v node)",
-  "args": ["$PWD/node_modules/@playwright/mcp/cli.js", "--cdp-endpoint", "http://127.0.0.1:9222"]}}}
+{"mcpServers": {"naivigator": {"command": "$PWD/naivigator",
+  "args": ["mcp", "$(command -v node)"]}}}
 EOF
 echo "Installé. Démarrer : naivigator start   (rien n'est lancé au démarrage de la machine)"

@@ -36,7 +36,8 @@ Tout écoute sur `127.0.0.1`. Depuis votre poste :
 ssh -N -L 8765:127.0.0.1:8765 -L 3030:127.0.0.1:3030 UTILISATEUR@SERVEUR
 ```
 
-- direct : <http://127.0.0.1:8765> (bouton « Son on/off », quelques secondes de retard)
+- direct : <http://127.0.0.1:8765> (bouton « Son on/off », quelques secondes de retard ;
+  le volet du bas liste les commandes de l'agent, texte saisi compris)
 - notes : <http://127.0.0.1:3030> (lecture seule)
 
 ## Brancher un agent
